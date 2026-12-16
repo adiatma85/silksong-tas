@@ -4,6 +4,7 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SilksongTAS
 {
@@ -51,6 +52,7 @@ namespace SilksongTAS
 
             new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
             PlayerLoopHook.Install(TasRunner.OnFrameStart, TasRunner.OnFrameEnd);
+            SceneManager.sceneLoaded += TasRunner.OnSceneLoaded;
             Controls.Init(ControlPort.Value);
 
             Log.LogInfo($"{Name} {Version} loaded. fixedDeltaTime={Time.fixedDeltaTime:R} script={ScriptPath.Value}");
@@ -58,6 +60,7 @@ namespace SilksongTAS
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= TasRunner.OnSceneLoaded;
             Controls.Shutdown();
         }
 

@@ -3,6 +3,7 @@ using System.Threading;
 using GlobalEnums;
 using InControl;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SilksongTAS
 {
@@ -21,6 +22,7 @@ namespace SilksongTAS
         public static float Dt { get; private set; }
         public static bool FastForwarding => _fastForward;
         public static bool Waiting => _waiting;
+        public static int PostWaitFrame { get; private set; }
         public static TasScript Script => _script;
         public static int CurrentSourceLine => _current?.SourceLine ?? 0;
         public static string LastError { get; private set; }
@@ -40,6 +42,7 @@ namespace SilksongTAS
         private static float _origCapture;
         private static int _origVSync, _origTargetFps;
         private static bool _origSuspendBg, _origDisableAsyncLoad;
+        private static RigidbodyInterpolation2D? _origHeroInterp;
 
         // InControl clock override (see Patches.InControlClock).
         internal static float InControlBaseTime;
@@ -80,6 +83,8 @@ namespace SilksongTAS
 
                 if (State == TasState.Paused) _stepBudget--;
                 Frame++;
+                if (!_waiting) PostWaitFrame++;
+                ApplyHeroBodyDeterminism();
                 _ranThisFrame = true;
                 return;
             }
@@ -159,6 +164,26 @@ namespace SilksongTAS
                         return true;
                 }
             }
+        }
+
+        /// <summary>
+        /// Re-seed RNG right when a scene finishes loading (before scene Start() / FSM timers roll random waits)
+        /// so variable async load duration on Menu_Title does not drift gameplay scene initialization.
+        /// </summary>
+        internal static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (State == TasState.Idle || !_lastSeed.HasValue) return;
+            UnityEngine.Random.InitState(_lastSeed.Value);
+            Plugin.Log.LogInfo($"sceneLoaded '{scene.name}' (re-seeded {_lastSeed.Value})");
+        }
+
+        private static void ApplyHeroBodyDeterminism()
+        {
+            var body = HeroController.instance?.Body;
+            if (body == null) return;
+            if (!_origHeroInterp.HasValue) _origHeroInterp = body.interpolation;
+            if (body.interpolation != RigidbodyInterpolation2D.None)
+                body.interpolation = RigidbodyInterpolation2D.None;
         }
 
         private static void LoadSlot(int slot)
@@ -256,6 +281,8 @@ namespace SilksongTAS
             _framesLeft = 0;
             _waiting = false;
             _lastSeed = null;
+            _origHeroInterp = null;
+            PostWaitFrame = 0;
             _stepBudget = 0;
             _fastForward = false;
             Frame = 0;
@@ -282,6 +309,9 @@ namespace SilksongTAS
             Application.targetFrameRate = _origTargetFps;
             InputManager.SuspendInBackground = _origSuspendBg;
             CheatManager.DisableAsyncSceneLoad = _origDisableAsyncLoad;
+            if (_origHeroInterp.HasValue && HeroController.instance?.Body != null)
+                HeroController.instance.Body.interpolation = _origHeroInterp.Value;
+            _origHeroInterp = null;
 
             FrameLogger.End();
             Plugin.Log.LogInfo($"TAS stopped at frame {Frame}");

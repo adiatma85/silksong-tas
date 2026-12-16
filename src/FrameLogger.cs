@@ -53,8 +53,8 @@ namespace SilksongTAS
 
             if (hero != null)
             {
-                var p = hero.transform.position;
                 var body = hero.Body;
+                var p = body != null ? (Vector3)body.position : hero.transform.position;
                 var v = body != null ? body.linearVelocity : Vector2.zero;
                 _sb.Append(F(p.x)).Append(',').Append(F(p.y)).Append(',').Append(F(v.x)).Append(',').Append(F(v.y)).Append(',');
             }
