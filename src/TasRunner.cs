@@ -15,7 +15,7 @@ namespace SilksongTAS
     public static class TasRunner
     {
         public static TasState State { get; private set; } = TasState.Idle;
-        public static bool OverridingInput => State != TasState.Idle && !_armed;
+        public static bool OverridingInput => State != TasState.Idle && _armStage == 0;
         public static TasKeys CurrentKeys { get; private set; }
         public static int Frame { get; private set; }          // TAS frames run so far
         public static float Dt { get; private set; }
@@ -30,7 +30,8 @@ namespace SilksongTAS
         private static TasLine _current;
         private static int _framesLeft;
         private static bool _waiting;
-        private static bool _armed;          // Start requested; first TAS frame begins next frame
+        private static int _armStage;        // 2: align FixedUpdate phase at frame end, 1: restore Dt, 0: running
+        private static int? _lastSeed;       // re-applied on wait-playing release so load length doesn't drift RNG
         private static bool _ranThisFrame;
         private static int _stepBudget;
         private static bool _fastForward;
@@ -54,7 +55,14 @@ namespace SilksongTAS
                 Controls.Poll(Handle);
 
                 if (State == TasState.Idle) { CurrentKeys = TasKeys.None; return; }
-                if (_armed) { _armed = false; return; } // let captureDeltaTime take effect first
+                if (_armStage == 2) return; // OnFrameEnd will set a 1-frame alignment captureDeltaTime
+                if (_armStage == 1)
+                {
+                    // Alignment frame is now running with the aligned Time.time; restore fixed Dt for Frame 1+.
+                    Time.captureDeltaTime = Dt;
+                    _armStage = 0;
+                    return;
+                }
 
                 if (State == TasState.Paused && _stepBudget == 0)
                 {
@@ -79,7 +87,19 @@ namespace SilksongTAS
 
         public static void OnFrameEnd()
         {
-            if (_ranThisFrame) FrameLogger.LogFrame(Frame, CurrentKeys);
+            if (_armStage == 2)
+            {
+                double fdt = Time.fixedDeltaTime;
+                double rem = Time.timeAsDouble - Time.fixedTimeAsDouble;
+                double target = 0.5 * fdt;
+                double delta = target - rem;
+                while (delta < 0.001) delta += fdt;
+                Time.captureDeltaTime = (float)delta;
+                _armStage = 1;
+                Plugin.Log.LogInfo($"FixedUpdate phase align: rem={rem:F6} -> alignDt={delta:F6} (target={target:F6})");
+                return;
+            }
+            if (_ranThisFrame) FrameLogger.LogFrame(Frame, CurrentKeys, _waiting);
         }
 
         // ---------------------------------------------------------------- script stepping
@@ -94,7 +114,11 @@ namespace SilksongTAS
                 {
                     if (!HeroControllable()) { CurrentKeys = TasKeys.None; return true; }
                     _waiting = false;
-                    Plugin.Log.LogInfo($"wait-playing released at frame {Frame}");
+                    if (_lastSeed.HasValue) UnityEngine.Random.InitState(_lastSeed.Value);
+                    double phase = (Time.timeAsDouble - Time.fixedTimeAsDouble) / Time.fixedDeltaTime;
+                    Plugin.Log.LogInfo($"wait-playing released at frame {Frame}" +
+                                       (_lastSeed.HasValue ? $" (re-seeded {_lastSeed.Value})" : "") +
+                                       $" phase={phase:F4}");
                 }
 
                 if (_framesLeft > 0)
@@ -119,6 +143,7 @@ namespace SilksongTAS
                         _framesLeft = line.Frames;
                         break;
                     case TasLineKind.Seed:
+                        _lastSeed = line.IntArg;
                         UnityEngine.Random.InitState(line.IntArg);
                         Plugin.Log.LogInfo($"seed {line.IntArg}");
                         break;
@@ -153,7 +178,7 @@ namespace SilksongTAS
             var gm = GameManager._instance;
             if (gm == null || gm.GameState != GameState.PLAYING || gm.IsInSceneTransition) return false;
             var hero = HeroController.instance;
-            return hero != null && hero.acceptingInput;
+            return hero != null && (hero.acceptingInput || (hero.playerData != null && hero.playerData.atBench));
         }
 
         // ---------------------------------------------------------------- control
@@ -181,13 +206,19 @@ namespace SilksongTAS
                     ApplyFrameRate();
                     break;
                 case ControlAction.Status: break;
+                case ControlAction.ReturnToMenu:
+                    if (State != TasState.Idle) Stop();
+                    var gm = GameManager._instance;
+                    if (gm != null && !gm.IsMenuScene()) gm.ReturnToMainMenuNoSave();
+                    break;
             }
             Controls.Reply(cmd, StatusLine());
         }
 
         public static string StatusLine() =>
             $"state={State} frame={Frame} line={CurrentSourceLine} keys={TasScript.FormatKeys(CurrentKeys)} " +
-            $"ff={_fastForward} waiting={_waiting} dt={Dt:R}" + (LastError != null ? $" error={LastError}" : "");
+            $"ff={_fastForward} waiting={_waiting} dt={Dt:R} scene={GameManager._instance?.sceneName ?? ""}" +
+            (LastError != null ? $" error={LastError}" : "");
 
         public static void Start(string pathOverride = null)
         {
@@ -224,11 +255,12 @@ namespace SilksongTAS
             _current = null;
             _framesLeft = 0;
             _waiting = false;
+            _lastSeed = null;
             _stepBudget = 0;
             _fastForward = false;
             Frame = 0;
             CurrentKeys = TasKeys.None;
-            _armed = true;
+            _armStage = 2;
             State = Plugin.StartPaused.Value ? TasState.Paused : TasState.Running;
             ApplyFrameRate();
 
@@ -241,7 +273,7 @@ namespace SilksongTAS
         {
             if (State == TasState.Idle) return;
             State = TasState.Idle;
-            _armed = false;
+            _armStage = 0;
             _fastForward = false;
             CurrentKeys = TasKeys.None;
 

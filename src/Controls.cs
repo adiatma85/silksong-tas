@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace SilksongTAS
 {
-    internal enum ControlAction { StartOrRestart, Stop, PauseToggle, Pause, Play, Step, FastForward, Status }
+    internal enum ControlAction { StartOrRestart, Stop, PauseToggle, Pause, Play, Step, FastForward, Status, ReturnToMenu }
 
     internal struct ControlCommand
     {
@@ -167,6 +167,7 @@ namespace SilksongTAS
                 case "toggle": cmd.Action = ControlAction.PauseToggle; return true;
                 case "ff": cmd.Action = ControlAction.FastForward; return true;
                 case "status": cmd.Action = ControlAction.Status; return true;
+                case "menu": cmd.Action = ControlAction.ReturnToMenu; return true;
                 case "step":
                     cmd.Action = ControlAction.Step;
                     cmd.Count = 1;

@@ -24,7 +24,7 @@ namespace SilksongTAS
             _w = new StreamWriter(CurrentPath, false, new UTF8Encoding(false));
             _w.WriteLine($"# script={script.Path}");
             _w.WriteLine($"# dt={F(dt)} fixedDeltaTime={F(Time.fixedDeltaTime)} unity={Application.unityVersion}");
-            _w.WriteLine("frame,scene,game_state,transition,accepting,keys,x,y,vx,vy,rng");
+            _w.WriteLine("frame,waiting,scene,game_state,transition,accepting,keys,x,y,vx,vy,rng");
             Plugin.Log.LogInfo($"Frame log: {CurrentPath}");
         }
 
@@ -36,7 +36,7 @@ namespace SilksongTAS
             _w = null;
         }
 
-        public static void LogFrame(int frame, TasKeys keys)
+        public static void LogFrame(int frame, TasKeys keys, bool waiting)
         {
             if (_w == null) return;
             var gm = GameManager._instance;
@@ -44,6 +44,7 @@ namespace SilksongTAS
 
             _sb.Clear();
             _sb.Append(frame).Append(',')
+               .Append(waiting ? 1 : 0).Append(',')
                .Append(gm != null ? gm.sceneName : "").Append(',')
                .Append(gm != null ? gm.GameState.ToString() : "").Append(',')
                .Append(gm != null && gm.IsInSceneTransition ? 1 : 0).Append(',')
