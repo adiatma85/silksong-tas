@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Net;
 using System.Threading;
 using GlobalEnums;
 using HarmonyLib;
@@ -8,16 +10,17 @@ using UnityEngine.SceneManagement;
 
 namespace SilksongTAS
 {
-    public enum TasState { Idle, Running, Paused }
+    public enum TasState { Idle, Running, Paused, Driving, Recording }
 
     /// <summary>
-    /// Owns playback. Driven once per Unity frame from the start of EarlyUpdate (OnFrameStart) and the
+    /// Owns playback, live recording, and external solver drive mode.
+    /// Driven once per Unity frame from the start of EarlyUpdate (OnFrameStart) and the
     /// end of PostLateUpdate (OnFrameEnd).
     /// </summary>
     public static class TasRunner
     {
         public static TasState State { get; private set; } = TasState.Idle;
-        public static bool OverridingInput => State != TasState.Idle && _armStage == 0;
+        public static bool OverridingInput => (State == TasState.Running || State == TasState.Paused || State == TasState.Driving) && _armStage == 0;
         public static TasKeys CurrentKeys { get; private set; }
         public static int Frame { get; private set; }          // TAS frames run so far
         public static float Dt { get; private set; }
@@ -38,6 +41,10 @@ namespace SilksongTAS
         private static bool _ranThisFrame;
         private static int _stepBudget;
         private static bool _fastForward;
+        private static TasRecorder _recorder;
+        private static TasKeys _driveKeys;
+        private static IPEndPoint _pendingReplyTo;
+        private static bool _recordWasWaiting;
 
         private enum CheckpointPhase { WaitForMenu, WaitForLoaded, WaitForSceneWarp }
 
@@ -80,6 +87,46 @@ namespace SilksongTAS
                     return;
                 }
 
+                if (State == TasState.Driving)
+                {
+                    if (_waiting)
+                    {
+                        if (!HeroControllable())
+                        {
+                            CurrentKeys = TasKeys.None;
+                            Frame++;
+                            _ranThisFrame = true;
+                            return;
+                        }
+                        _waiting = false;
+                        if (_lastSeed.HasValue) UnityEngine.Random.InitState(_lastSeed.Value);
+                        Plugin.Log.LogInfo($"drive-wait released at frame {Frame} scene={GameManager._instance?.sceneName}");
+                        FlushPendingDriveReply();
+                        continue;
+                    }
+                    if (_stepBudget == 0)
+                    {
+                        Thread.Sleep(4);
+                        continue;
+                    }
+                    _stepBudget--;
+                    CurrentKeys = _driveKeys;
+                    Frame++;
+                    PostWaitFrame++;
+                    ApplyHeroBodyDeterminism();
+                    _recorder?.RecordFrame(CurrentKeys);
+                    _ranThisFrame = true;
+                    return;
+                }
+
+                if (State == TasState.Recording)
+                {
+                    Frame++;
+                    ApplyHeroBodyDeterminism();
+                    _ranThisFrame = true;
+                    return;
+                }
+
                 if (State == TasState.Paused && _stepBudget == 0)
                 {
                     Thread.Sleep(4); // frame is frozen: nothing else in the player loop runs
@@ -117,7 +164,36 @@ namespace SilksongTAS
                 Plugin.Log.LogInfo($"FixedUpdate phase align: rem={rem:F6} -> alignDt={delta:F6} (target={target:F6})");
                 return;
             }
-            if (_ranThisFrame) FrameLogger.LogFrame(Frame, CurrentKeys, _waiting);
+            if (_ranThisFrame)
+            {
+                if (State == TasState.Recording && _recorder != null)
+                {
+                    bool controllable = HeroControllable();
+                    if (!controllable)
+                    {
+                        if (!_recordWasWaiting)
+                        {
+                            _recorder.AddDirective("wait-playing");
+                            _recordWasWaiting = true;
+                        }
+                    }
+                    else
+                    {
+                        _recordWasWaiting = false;
+                        CurrentKeys = TasRecorder.ReadLiveHeroKeys();
+                        _recorder.RecordFrame(CurrentKeys);
+                    }
+                }
+                else if (State == TasState.Driving)
+                {
+                    if (!_waiting && _stepBudget == 0 && _pendingReplyTo != null)
+                        FlushPendingDriveReply();
+                }
+                else
+                {
+                    FrameLogger.LogFrame(Frame, CurrentKeys, _waiting);
+                }
+            }
         }
 
         // ---------------------------------------------------------------- script stepping
@@ -447,6 +523,30 @@ namespace SilksongTAS
                 case ControlAction.SkipCutscene:
                     SkipCutscene();
                     break;
+                case ControlAction.State:
+                    Controls.Reply(cmd, WorldState.CaptureStateJson(Frame));
+                    return;
+                case ControlAction.Geo:
+                    Controls.Reply(cmd, WorldState.CaptureGeoJson());
+                    return;
+                case ControlAction.DriveStart:
+                    HandleDriveStart(cmd);
+                    return;
+                case ControlAction.DriveStep:
+                    HandleDriveStep(cmd);
+                    return;
+                case ControlAction.DriveWait:
+                    HandleDriveWait(cmd);
+                    return;
+                case ControlAction.DriveStop:
+                    HandleDriveStop(cmd);
+                    return;
+                case ControlAction.RecordStart:
+                    HandleRecordStart(cmd);
+                    return;
+                case ControlAction.RecordStop:
+                    HandleRecordStop(cmd);
+                    return;
             }
             Controls.Reply(cmd, StatusLine());
         }
@@ -549,9 +649,178 @@ namespace SilksongTAS
             if (_origHeroInterp.HasValue && HeroController.instance?.Body != null)
                 HeroController.instance.Body.interpolation = _origHeroInterp.Value;
             _origHeroInterp = null;
+            _pendingReplyTo = null;
+            _recorder = null;
 
             FrameLogger.End();
             Plugin.Log.LogInfo($"TAS stopped at frame {Frame}");
+        }
+
+        private static void BeginFixedTimestepSession(bool fastForward)
+        {
+            Dt = Plugin.FrameDeltaTime.Value > 0f ? Plugin.FrameDeltaTime.Value : Time.fixedDeltaTime;
+            _origCapture = Time.captureDeltaTime;
+            _origVSync = QualitySettings.vSyncCount;
+            _origTargetFps = Application.targetFrameRate;
+            _origSuspendBg = InputManager.SuspendInBackground;
+            _origDisableAsyncLoad = CheatManager.DisableAsyncSceneLoad;
+
+            Time.captureDeltaTime = Dt;
+            InputManager.SuspendInBackground = false;
+            CheatManager.DisableAsyncSceneLoad = true;
+            InControlBaseTime = Patches.ReadInControlTime();
+            Patches.ClearSceneSeedTrackers();
+
+            _origHeroInterp = null;
+            _stepBudget = 0;
+            _waiting = false;
+            _fastForward = fastForward;
+            Frame = 0;
+            PostWaitFrame = 0;
+            CurrentKeys = TasKeys.None;
+            _armStage = 2;
+        }
+
+        private static string ResolveScriptOutputPath(string arg, string defaultName)
+        {
+            var name = string.IsNullOrWhiteSpace(arg) ? defaultName : arg.Trim();
+            if (Path.IsPathRooted(name)) return name;
+            return Path.Combine(Plugin.DataDir, "scripts", name);
+        }
+
+        private static void FlushPendingDriveReply()
+        {
+            if (_pendingReplyTo == null) return;
+            var ep = _pendingReplyTo;
+            _pendingReplyTo = null;
+            Controls.Reply(new ControlCommand { ReplyTo = ep }, WorldState.CaptureStateJson(Frame));
+        }
+
+        private static void HandleDriveStart(ControlCommand cmd)
+        {
+            if (State != TasState.Idle) Stop();
+            var parts = (cmd.Arg ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            var outPath = ResolveScriptOutputPath(parts.Length >= 1 ? parts[0] : null, "recorded.tas");
+            int? seed = null;
+            string checkpoint = null;
+            if (parts.Length >= 2 && int.TryParse(parts[1], out int parsedSeed))
+            {
+                seed = parsedSeed;
+                if (parts.Length >= 3) checkpoint = parts[2];
+            }
+            else if (parts.Length >= 2)
+            {
+                checkpoint = parts[1];
+            }
+
+            BeginFixedTimestepSession(fastForward: true);
+            _recorder = new TasRecorder(outPath);
+            _recorder.AddComment($"Recorded in SilksongTAS Drive mode (dt={Dt:R})");
+            _lastSeed = seed;
+            if (seed.HasValue)
+            {
+                UnityEngine.Random.InitState(seed.Value);
+                _recorder.AddDirective($"seed {seed.Value}");
+            }
+            if (!string.IsNullOrEmpty(checkpoint))
+            {
+                _recorder.AddDirective($"load-checkpoint {checkpoint}");
+                if (!BeginLoadCheckpoint(checkpoint, out var cpErr))
+                {
+                    Stop();
+                    Controls.Reply(cmd, $"error: {cpErr}");
+                    return;
+                }
+            }
+
+            State = TasState.Driving;
+            ApplyFrameRate();
+            Plugin.Log.LogInfo($"Drive start: out={outPath} seed={seed?.ToString() ?? "none"} cp={checkpoint ?? "none"}");
+            Controls.Reply(cmd, StatusLine());
+        }
+
+        private static void HandleDriveStep(ControlCommand cmd)
+        {
+            if (State != TasState.Driving)
+            {
+                Controls.Reply(cmd, "error: not in Driving state (call drive-start first)");
+                return;
+            }
+            var parts = (cmd.Arg ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 1 || !int.TryParse(parts[0], out int count) || count < 1)
+            {
+                Controls.Reply(cmd, "error: usage: drive-step <frames> [keys]");
+                return;
+            }
+            TasKeys keys = TasKeys.None;
+            if (parts.Length >= 2)
+            {
+                try { keys = TasScript.ParseKeys(parts[1]); }
+                catch (FormatException e)
+                {
+                    Controls.Reply(cmd, $"error: {e.Message}");
+                    return;
+                }
+            }
+            _driveKeys = keys;
+            _stepBudget = count;
+            _pendingReplyTo = cmd.ReplyTo;
+            // Reply is sent from OnFrameEnd once all `count` frames complete.
+        }
+
+        private static void HandleDriveWait(ControlCommand cmd)
+        {
+            if (State != TasState.Driving)
+            {
+                Controls.Reply(cmd, "error: not in Driving state (call drive-start first)");
+                return;
+            }
+            _recorder?.AddDirective("wait-playing");
+            _waiting = true;
+            _pendingReplyTo = cmd.ReplyTo;
+            // Reply is sent when HeroControllable() becomes true.
+        }
+
+        private static void HandleDriveStop(ControlCommand cmd)
+        {
+            if (State != TasState.Driving)
+            {
+                Controls.Reply(cmd, "error: not in Driving state");
+                return;
+            }
+            var saved = _recorder?.Save() ?? "";
+            int total = _recorder?.TotalFrames ?? 0;
+            Stop();
+            Plugin.Log.LogInfo($"Drive stop: saved={saved} frames={total}");
+            Controls.Reply(cmd, $"saved={saved} frames={total}");
+        }
+
+        private static void HandleRecordStart(ControlCommand cmd)
+        {
+            if (State != TasState.Idle) Stop();
+            var outPath = ResolveScriptOutputPath(cmd.Arg, "human_recorded.tas");
+            BeginFixedTimestepSession(fastForward: false);
+            _recorder = new TasRecorder(outPath);
+            _recorder.AddComment($"Recorded in SilksongTAS human Record mode (dt={Dt:R})");
+            _recordWasWaiting = false;
+            State = TasState.Recording;
+            ApplyFrameRate();
+            Plugin.Log.LogInfo($"Record start: out={outPath}");
+            Controls.Reply(cmd, StatusLine());
+        }
+
+        private static void HandleRecordStop(ControlCommand cmd)
+        {
+            if (State != TasState.Recording)
+            {
+                Controls.Reply(cmd, "error: not in Recording state");
+                return;
+            }
+            var saved = _recorder?.Save() ?? "";
+            int total = _recorder?.TotalFrames ?? 0;
+            Stop();
+            Plugin.Log.LogInfo($"Record stop: saved={saved} frames={total}");
+            Controls.Reply(cmd, $"saved={saved} frames={total}");
         }
 
         private static void EnterPause()

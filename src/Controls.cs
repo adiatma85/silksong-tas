@@ -13,7 +13,8 @@ namespace SilksongTAS
     internal enum ControlAction
     {
         StartOrRestart, Stop, PauseToggle, Pause, Play, Step, FastForward, Status, ReturnToMenu,
-        NewGame, SaveCheckpoint, LoadCheckpoint, ListCheckpoints, SkipCutscene
+        NewGame, SaveCheckpoint, LoadCheckpoint, ListCheckpoints, SkipCutscene,
+        State, Geo, DriveStart, DriveStep, DriveWait, DriveStop, RecordStart, RecordStop
     }
 
     internal struct ControlCommand
@@ -214,6 +215,34 @@ namespace SilksongTAS
                 case "skip":
                 case "skip-cutscene":
                     cmd.Action = ControlAction.SkipCutscene;
+                    return true;
+                case "state":
+                    cmd.Action = ControlAction.State;
+                    return true;
+                case "geo":
+                    cmd.Action = ControlAction.Geo;
+                    return true;
+                case "drive-start":
+                    cmd.Action = ControlAction.DriveStart;
+                    cmd.Arg = arg;
+                    return true;
+                case "drive-step":
+                    if (string.IsNullOrEmpty(arg)) return false;
+                    cmd.Action = ControlAction.DriveStep;
+                    cmd.Arg = arg;
+                    return true;
+                case "drive-wait":
+                    cmd.Action = ControlAction.DriveWait;
+                    return true;
+                case "drive-stop":
+                    cmd.Action = ControlAction.DriveStop;
+                    return true;
+                case "record-start":
+                    cmd.Action = ControlAction.RecordStart;
+                    cmd.Arg = arg;
+                    return true;
+                case "record-stop":
+                    cmd.Action = ControlAction.RecordStop;
                     return true;
                 case "step":
                     cmd.Action = ControlAction.Step;
