@@ -202,6 +202,25 @@ namespace SilksongTAS
             return v;
         }
 
+        public static TasKeys ParseKeys(string spec)
+        {
+            if (string.IsNullOrWhiteSpace(spec) ||
+                spec.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+                spec == "-")
+                return TasKeys.None;
+
+            TasKeys result = TasKeys.None;
+            foreach (var raw in spec.Split(new[] { '+', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var tok = raw.Trim();
+                if (tok.Length == 0) continue;
+                if (!Tokens.TryGetValue(tok, out var key))
+                    throw new FormatException($"unknown key '{tok}'");
+                result |= key;
+            }
+            return result;
+        }
+
         public static string FormatKeys(TasKeys keys)
         {
             if (keys == TasKeys.None) return "";

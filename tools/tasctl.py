@@ -9,6 +9,11 @@
   tasctl.py load-cp <name>
   tasctl.py list-cp
   tasctl.py skip
+  tasctl.py state | geo
+  tasctl.py drive-start <out.tas> [seed] [checkpoint]
+  tasctl.py drive-step <frames> [keys]
+  tasctl.py drive-wait | drive-stop
+  tasctl.py record-start <out.tas> | record-stop
 """
 import socket
 import sys
@@ -22,10 +27,10 @@ def main() -> int:
         return 2
     cmd = " ".join(sys.argv[1:])
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(3.0)
+        s.settimeout(15.0)
         s.sendto(cmd.encode(), ("127.0.0.1", PORT))
         try:
-            reply, _ = s.recvfrom(4096)
+            reply, _ = s.recvfrom(65535)
         except socket.timeout:
             print("no reply (game not running, plugin not loaded, or port changed)", file=sys.stderr)
             return 1
