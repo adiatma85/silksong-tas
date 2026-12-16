@@ -14,7 +14,7 @@ namespace SilksongTAS
     {
         StartOrRestart, Stop, PauseToggle, Pause, Play, Step, FastForward, Status, ReturnToMenu,
         NewGame, SaveCheckpoint, LoadCheckpoint, ListCheckpoints, SkipCutscene,
-        State, Geo, DriveStart, DriveStep, DriveWait, DriveStop, RecordStart, RecordStop
+        State, Geo, DriveStart, DriveStep, DriveWait, DriveStop, RecordStart, RecordStop, Warp
     }
 
     internal struct ControlCommand
@@ -243,6 +243,11 @@ namespace SilksongTAS
                     return true;
                 case "record-stop":
                     cmd.Action = ControlAction.RecordStop;
+                    return true;
+                case "warp":
+                    if (string.IsNullOrEmpty(arg)) return false;
+                    cmd.Action = ControlAction.Warp;
+                    cmd.Arg = arg;
                     return true;
                 case "step":
                     cmd.Action = ControlAction.Step;

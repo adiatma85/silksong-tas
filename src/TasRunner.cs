@@ -547,6 +547,9 @@ namespace SilksongTAS
                 case ControlAction.RecordStop:
                     HandleRecordStop(cmd);
                     return;
+                case ControlAction.Warp:
+                    HandleWarp(cmd);
+                    return;
             }
             Controls.Reply(cmd, StatusLine());
         }
@@ -806,6 +809,27 @@ namespace SilksongTAS
             State = TasState.Recording;
             ApplyFrameRate();
             Plugin.Log.LogInfo($"Record start: out={outPath}");
+            Controls.Reply(cmd, StatusLine());
+        }
+
+        private static void HandleWarp(ControlCommand cmd)
+        {
+            var gm = GameManager._instance;
+            if (gm == null || gm.IsMenuScene())
+            {
+                Controls.Reply(cmd, "error: warp requires an active gameplay scene");
+                return;
+            }
+            var parts = (cmd.Arg ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 1)
+            {
+                Controls.Reply(cmd, "error: usage: warp <scene> [entryGate]");
+                return;
+            }
+            var scene = parts[0];
+            var gate = parts.Length >= 2 ? parts[1] : "";
+            Plugin.Log.LogInfo($"warp scene={scene} gate={gate}");
+            gm.ChangeToScene(scene, gate, 0f);
             Controls.Reply(cmd, StatusLine());
         }
 
