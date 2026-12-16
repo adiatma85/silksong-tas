@@ -58,7 +58,9 @@ namespace SilksongTAS
 
             WriteExampleScriptIfMissing();
 
-            new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
+            var harmony = new Harmony(Guid);
+            harmony.PatchAll(typeof(Plugin).Assembly);
+            Patches.InstallGameplayRngIsolation(harmony);
             PlayerLoopHook.Install(TasRunner.OnFrameStart, TasRunner.OnFrameEnd);
             SceneManager.sceneLoaded += TasRunner.OnSceneLoaded;
             Controls.Init(ControlPort.Value);

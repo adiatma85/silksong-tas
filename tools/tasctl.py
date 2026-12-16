@@ -14,6 +14,7 @@
   tasctl.py drive-step <frames> [keys]
   tasctl.py drive-wait | drive-stop
   tasctl.py record-start <out.tas> | record-stop
+  tasctl.py warp <scene> [entryGate]
 """
 import socket
 import sys

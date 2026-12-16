@@ -93,6 +93,7 @@ namespace SilksongTAS
                 var b = GetBounds(e.gameObject);
                 var rb = e.GetComponent<Rigidbody2D>();
                 var ev = rb != null ? rb.linearVelocity : Vector2.zero;
+                string fsmState = GetPrimaryFsmState(e.gameObject);
                 if (!first) sb.Append(',');
                 first = false;
                 sb.Append('{');
@@ -100,6 +101,7 @@ namespace SilksongTAS
                 sb.Append(",\"name\":").Append(JStr(e.gameObject.name));
                 sb.Append(",\"hp\":").Append(e.hp);
                 sb.Append(",\"invuln\":").Append(e.IsInvincible ? "true" : "false");
+                sb.Append(",\"fsm\":").Append(JStr(fsmState));
                 sb.Append(",\"x\":").Append(F(b.center.x));
                 sb.Append(",\"y\":").Append(F(b.center.y));
                 sb.Append(",\"w\":").Append(F(b.size.x));
@@ -121,7 +123,9 @@ namespace SilksongTAS
                     if (h == null || !h.isActiveAndEnabled || h.damageDealt <= 0) continue;
                     if (h.GetComponent<HealthManager>() != null || h.GetComponentInParent<HealthManager>() != null) continue;
                     var b = GetBounds(h.gameObject);
-                    if (Mathf.Abs(b.center.x - heroPos.x) > 18f || Mathf.Abs(b.center.y - heroPos.y) > 14f) continue;
+                    if (Mathf.Abs(b.center.x - heroPos.x) > 26f || Mathf.Abs(b.center.y - heroPos.y) > 20f) continue;
+                    var hrb = h.GetComponent<Rigidbody2D>() ?? h.GetComponentInParent<Rigidbody2D>();
+                    var hv = hrb != null ? hrb.linearVelocity : Vector2.zero;
                     if (!first) sb.Append(',');
                     first = false;
                     sb.Append('{');
@@ -130,6 +134,8 @@ namespace SilksongTAS
                     sb.Append(",\"y\":").Append(F(b.center.y));
                     sb.Append(",\"w\":").Append(F(b.size.x));
                     sb.Append(",\"h\":").Append(F(b.size.y));
+                    sb.Append(",\"vx\":").Append(F(hv.x));
+                    sb.Append(",\"vy\":").Append(F(hv.y));
                     sb.Append('}');
                 }
             }
@@ -169,6 +175,27 @@ namespace SilksongTAS
             }
             sb.Append("]}");
             return sb.ToString();
+        }
+
+        private static string GetPrimaryFsmState(GameObject go)
+        {
+            var fsms = go.GetComponents<PlayMakerFSM>();
+            if (fsms == null || fsms.Length == 0) return "";
+            // Prefer the main combat/control FSM if present; otherwise concatenate active states.
+            foreach (var f in fsms)
+            {
+                if (f == null || !f.enabled) continue;
+                var name = f.FsmName ?? "";
+                if (name.IndexOf("Control", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Boss", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Behaviour", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Behavior", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return f.ActiveStateName ?? "";
+            }
+            foreach (var f in fsms)
+                if (f != null && f.enabled && !string.IsNullOrEmpty(f.ActiveStateName))
+                    return f.ActiveStateName;
+            return "";
         }
 
         private static Bounds GetBounds(GameObject go)
