@@ -26,9 +26,13 @@ Scripts live in `BepInEx/SilksongTAS/scripts/` (default `current.tas`, created o
 
 ```
 # comment
-seed 12345        # UnityEngine.Random.InitState (also seeds the game's per-scene System.Random)
-load-slot 1       # GameManager.LoadGameFromUI(1). Only works on the title screen
-wait-playing      # no input until GameState==PLAYING, not in a transition, hero.acceptingInput
+seed 12345                  # UnityEngine.Random.InitState (also seeds the game's per-scene System.Random)
+load-slot 1                 # GameManager.LoadGameFromUI(1). Only works on the title screen
+new-game 4 steel            # Start a new game in slot 1..4 (optional 'steel' for Steel Soul). Title screen only
+save-checkpoint tut01_start # Snapshot SaveGameData + metadata to BepInEx/SilksongTAS/checkpoints/
+load-checkpoint tut01_start # Restore a checkpoint cleanly (works from title screen or in-game)
+skip-cutscene               # Skip an active cutscene (OpeningSequence, CutsceneHelper, or GameManager)
+wait-playing                # no input until GameState==PLAYING, not in a transition, hero.acceptingInput
 30                # 30 frames, no input
 40,R              # hold Right for 40 frames
 10,R,J            # Right + Jump for 10 frames
@@ -56,6 +60,9 @@ You can also control it over loopback UDP, which works without focus and from SS
 ```sh
 python3 tools/tasctl.py start | stop | pause | play | toggle | ff | menu | status
 python3 tools/tasctl.py step 10
+python3 tools/tasctl.py newgame 4 steel
+python3 tools/tasctl.py save-cp tut01_start | load-cp tut01_start | list-cp
+python3 tools/tasctl.py skip
 ```
 
 ## How it works
