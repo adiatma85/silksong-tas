@@ -31,6 +31,7 @@ namespace SilksongTAS
             DataDir = Path.Combine(Paths.BepInExRootPath, "SilksongTAS");
             Directory.CreateDirectory(Path.Combine(DataDir, "scripts"));
             Directory.CreateDirectory(Path.Combine(DataDir, "logs"));
+            Directory.CreateDirectory(Path.Combine(DataDir, "checkpoints"));
 
             ScriptPath = Config.Bind("General", "ScriptPath", Path.Combine(DataDir, "scripts", "current.tas"),
                 "TAS script loaded by the Start hotkey / 'start' command.");
