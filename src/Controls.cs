@@ -21,14 +21,24 @@ namespace SilksongTAS
     }
 
     /// <summary>
-    /// Hotkeys (macOS CGEventSourceKeyState — keeps working while the main thread is blocked in pause)
-    /// plus a loopback UDP command socket for tools/tasctl.py.
+    /// Hotkeys (macOS CGEventSourceKeyState / Windows GetAsyncKeyState — both keep working while the main
+    /// thread is blocked in pause) plus a loopback UDP command socket for tools/tasctl.py.
     /// </summary>
     internal static class Controls
     {
         [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
         private static extern bool CGEventSourceKeyState(int stateId, ushort key);
         private const int CombinedSessionState = 0;
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private static readonly bool IsWindows =
+            Application.platform == RuntimePlatform.WindowsPlayer ||
+            Application.platform == RuntimePlatform.WindowsEditor;
+        private static readonly bool IsMac =
+            Application.platform == RuntimePlatform.OSXPlayer ||
+            Application.platform == RuntimePlatform.OSXEditor;
 
         private static bool _keysAvailable = true;
         private static readonly bool[] _prev = new bool[5];
@@ -117,11 +127,18 @@ namespace SilksongTAS
 
         private static bool KeyDown(int keyCode)
         {
-            try { return CGEventSourceKeyState(CombinedSessionState, (ushort)keyCode); }
+            try
+            {
+                if (IsWindows) return (GetAsyncKeyState(keyCode) & 0x8000) != 0;
+                if (IsMac) return CGEventSourceKeyState(CombinedSessionState, (ushort)keyCode);
+                _keysAvailable = false;
+                Plugin.Log.LogWarning($"Hotkeys disabled on {Application.platform}. Use tools/tasctl.py.");
+                return false;
+            }
             catch (Exception e)
             {
                 _keysAvailable = false;
-                Plugin.Log.LogWarning($"Hotkeys disabled (CGEventSourceKeyState unavailable: {e.Message}). Use tools/tasctl.py.");
+                Plugin.Log.LogWarning($"Hotkeys disabled (native key polling unavailable: {e.Message}). Use tools/tasctl.py.");
                 return false;
             }
         }

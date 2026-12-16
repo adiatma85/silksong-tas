@@ -2,7 +2,7 @@
 """Compare SilksongTAS frame logs. Exit 0 if every run matches the first one, 1 otherwise.
 
   compare_runs.py [--raw] run-a.csv run-b.csv [run-c.csv ...]
-  compare_runs.py [--raw] --latest 5   # newest 5 logs in the default log folder
+  compare_runs.py [--raw] [--logs-dir DIR] --latest 5
 
 By default, leading wait-playing rows (waiting=1) are trimmed so variable async scene load
 duration does not mask gameplay determinism. Pass --raw to compare from frame 1 verbatim.
@@ -12,7 +12,15 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_LOGS = Path.home() / "Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong/BepInEx/SilksongTAS/logs"
+
+def default_logs_dir() -> Path:
+    if env := os.environ.get("SILKSONG_TAS_LOGS"):
+        return Path(env)
+    if sys.platform == "win32":
+        return Path(r"C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong\BepInEx\SilksongTAS\logs")
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong/BepInEx/SilksongTAS/logs"
+    return Path.home() / ".local/share/Steam/steamapps/common/Hollow Knight Silksong/BepInEx/SilksongTAS/logs"
 
 
 def load(path, trim_waiting=True):
@@ -31,11 +39,22 @@ def load(path, trim_waiting=True):
 def main() -> int:
     args = sys.argv[1:]
     raw = False
-    if "--raw" in args:
-        raw = True
-        args = [a for a in args if a != "--raw"]
+    logs_dir = default_logs_dir()
+    cleaned = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--raw":
+            raw = True
+            i += 1
+        elif args[i] == "--logs-dir" and i + 1 < len(args):
+            logs_dir = Path(args[i + 1])
+            i += 2
+        else:
+            cleaned.append(args[i])
+            i += 1
+    args = cleaned
     if len(args) == 2 and args[0] == "--latest":
-        logs = sorted(DEFAULT_LOGS.glob("run-*.csv"), key=os.path.getmtime)[-int(args[1]):]
+        logs = sorted(logs_dir.glob("run-*.csv"), key=os.path.getmtime)[-int(args[1]):]
         args = [str(p) for p in logs]
     if len(args) < 2:
         print(__doc__.strip())
