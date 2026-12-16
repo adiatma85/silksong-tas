@@ -99,7 +99,7 @@ namespace SilksongTAS
                             return;
                         }
                         _waiting = false;
-                        if (_lastSeed.HasValue) UnityEngine.Random.InitState(_lastSeed.Value);
+                        if (_lastSeed.HasValue) Patches.SeedGameplayRng(_lastSeed.Value);
                         Plugin.Log.LogInfo($"drive-wait released at frame {Frame} scene={GameManager._instance?.sceneName}");
                         FlushPendingDriveReply();
                         continue;
@@ -192,6 +192,7 @@ namespace SilksongTAS
                 else
                 {
                     FrameLogger.LogFrame(Frame, CurrentKeys, _waiting);
+                    if (VideoCapture.Active && !_waiting) VideoCapture.CaptureFrame();
                 }
             }
         }
@@ -208,7 +209,7 @@ namespace SilksongTAS
                 {
                     if (!HeroControllable()) { CurrentKeys = TasKeys.None; return true; }
                     _waiting = false;
-                    if (_lastSeed.HasValue) UnityEngine.Random.InitState(_lastSeed.Value);
+                    if (_lastSeed.HasValue) Patches.SeedGameplayRng(_lastSeed.Value);
                     double phase = (Time.timeAsDouble - Time.fixedTimeAsDouble) / Time.fixedDeltaTime;
                     Plugin.Log.LogInfo($"wait-playing released at frame {Frame}" +
                                        (_lastSeed.HasValue ? $" (re-seeded {_lastSeed.Value})" : "") +
@@ -238,7 +239,7 @@ namespace SilksongTAS
                         break;
                     case TasLineKind.Seed:
                         _lastSeed = line.IntArg;
-                        UnityEngine.Random.InitState(line.IntArg);
+                        Patches.SeedGameplayRng(line.IntArg);
                         Plugin.Log.LogInfo($"seed {line.IntArg}");
                         break;
                     case TasLineKind.LoadSlot:
@@ -276,7 +277,7 @@ namespace SilksongTAS
         internal static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             if (State == TasState.Idle || !_lastSeed.HasValue) return;
-            UnityEngine.Random.InitState(_lastSeed.Value);
+            Patches.SeedGameplayRng(_lastSeed.Value);
             Plugin.Log.LogInfo($"sceneLoaded '{scene.name}' (re-seeded {_lastSeed.Value})");
         }
 
@@ -341,7 +342,7 @@ namespace SilksongTAS
             LastError = null;
             gm.profileID = slot;
             Patches.ClearSceneSeedTrackers();
-            if (_lastSeed.HasValue) UnityEngine.Random.InitState(_lastSeed.Value);
+            if (_lastSeed.HasValue) Patches.SeedGameplayRng(_lastSeed.Value);
 
             Plugin.Log.LogInfo($"new-game slot={slot} steelSoul={steelSoul}");
             var ui = UIManager.instance;
@@ -373,7 +374,7 @@ namespace SilksongTAS
             if (meta.hasSeed)
             {
                 _lastSeed = meta.seed;
-                UnityEngine.Random.InitState(meta.seed);
+                Patches.SeedGameplayRng(meta.seed);
             }
 
             var pending = new PendingCheckpoint { Meta = meta, SaveData = saveData };
@@ -395,7 +396,7 @@ namespace SilksongTAS
         {
             int slot = pending.Meta.slot >= 1 && pending.Meta.slot <= 4 ? pending.Meta.slot : 4;
             Patches.ClearSceneSeedTrackers();
-            if (pending.Meta.hasSeed) UnityEngine.Random.InitState(pending.Meta.seed);
+            if (pending.Meta.hasSeed) Patches.SeedGameplayRng(pending.Meta.seed);
 
             bool needsWarp = !string.IsNullOrEmpty(pending.Meta.scene) &&
                              !string.Equals(pending.Meta.scene, pending.SaveData.playerData?.respawnScene, StringComparison.Ordinal);
@@ -550,6 +551,24 @@ namespace SilksongTAS
                 case ControlAction.Warp:
                     HandleWarp(cmd);
                     return;
+                case ControlAction.RngTrace:
+                    Patches.TraceRng = !Patches.TraceRng;
+                    Controls.Reply(cmd, $"rng_trace={Patches.TraceRng}");
+                    return;
+                case ControlAction.VideoStart:
+                    var vpath = string.IsNullOrWhiteSpace(cmd.Arg)
+                        ? Path.Combine(Plugin.DataDir, "logs", $"video-{DateTime.Now:yyyyMMdd-HHmmss}.mp4")
+                        : cmd.Arg.Trim();
+                    float vdt = Dt > 0f ? Dt : Time.fixedDeltaTime;
+                    if (!VideoCapture.Start(vpath, vdt, out var verr))
+                        Controls.Reply(cmd, $"error: {verr}");
+                    else
+                        Controls.Reply(cmd, $"video={vpath}");
+                    return;
+                case ControlAction.VideoStop:
+                    var stoppedPath = VideoCapture.Stop();
+                    Controls.Reply(cmd, $"video_stopped={stoppedPath}");
+                    return;
             }
             Controls.Reply(cmd, StatusLine());
         }
@@ -632,6 +651,12 @@ namespace SilksongTAS
             ApplyFrameRate();
 
             FrameLogger.Begin(_script, Dt);
+            if (Patches.TraceRng)
+            {
+                var tp = Path.Combine(Plugin.DataDir, "logs", $"rng-{DateTime.Now:yyyyMMdd-HHmmss-fff}.txt");
+                Patches.RngTraceWriter = new StreamWriter(tp, false, new System.Text.UTF8Encoding(false));
+                Plugin.Log.LogInfo($"RNG trace: {tp}");
+            }
             Plugin.Log.LogInfo($"TAS start: {path} ({_script.Lines.Count} lines) dt={Dt:R} fixedDeltaTime={Time.fixedDeltaTime:R} " +
                                $"InControl.updateMode={Patches.InControlUpdateMode()}");
         }
@@ -656,6 +681,13 @@ namespace SilksongTAS
             _recorder = null;
 
             FrameLogger.End();
+            if (VideoCapture.Active) VideoCapture.Stop();
+            if (Patches.RngTraceWriter != null)
+            {
+                Patches.RngTraceWriter.Flush();
+                Patches.RngTraceWriter.Dispose();
+                Patches.RngTraceWriter = null;
+            }
             Plugin.Log.LogInfo($"TAS stopped at frame {Frame}");
         }
 
@@ -722,7 +754,7 @@ namespace SilksongTAS
             _lastSeed = seed;
             if (seed.HasValue)
             {
-                UnityEngine.Random.InitState(seed.Value);
+                Patches.SeedGameplayRng(seed.Value);
                 _recorder.AddDirective($"seed {seed.Value}");
             }
             if (!string.IsNullOrEmpty(checkpoint))

@@ -72,7 +72,7 @@ namespace SilksongTAS
         // UnityEngine.Random.State is an opaque struct; JsonUtility serialises its private seed fields.
         private static string RngHash()
         {
-            var json = JsonUtility.ToJson(UnityEngine.Random.state);
+            var json = JsonUtility.ToJson(Patches.GetGameplayRngState());
             uint h = 2166136261;
             foreach (char c in json) { h ^= c; h *= 16777619; }
             return h.ToString("x8");

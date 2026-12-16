@@ -1,6 +1,10 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using HarmonyLib;
 using InControl;
+using UnityEngine;
 
 namespace SilksongTAS
 {
@@ -22,6 +26,126 @@ namespace SilksongTAS
 
         private static readonly AccessTools.FieldRef<float> InControlCurrentTime =
             AccessTools.StaticFieldRefAccess<float>(AccessTools.Field(typeof(InputManager), "currentTime"));
+
+        // Dedicated deterministic RNG stream for PlayMaker gameplay/boss AI actions,
+        // completely isolated from ambient visual/audio/particle UnityEngine.Random calls.
+        private static UnityEngine.Random.State _gameplayRng;
+        private static bool _gameplayRngReady;
+        private static int _gameplayRngDepth;
+
+        internal static void SeedGameplayRng(int seed)
+        {
+            var prev = UnityEngine.Random.state;
+            UnityEngine.Random.InitState(seed);
+            _gameplayRng = UnityEngine.Random.state;
+            _gameplayRngReady = true;
+            // Also seed global Random so non-FSM gameplay starts consistently.
+            UnityEngine.Random.InitState(seed);
+            _ = prev;
+        }
+
+        internal static UnityEngine.Random.State GetGameplayRngState() =>
+            _gameplayRngReady ? _gameplayRng : UnityEngine.Random.state;
+
+        private static readonly string[] GameplayActionPrefixes =
+        {
+            "SendRandomEvent",
+            "RandomEvent",
+            "RandomWait",
+            "WaitRandom",
+            "RandomFloat",
+            "RandomInt",
+            "RandomBool",
+            "SelectRandom",
+            "SpawnRandomObjects",
+            "CreateObjectsRandom",
+            "GetRandomChild",
+            "GetRandomObject",
+            "GetRandomFromChildList",
+            "ArrayGetRandom",
+            "ArrayListGetRandom",
+            "FloatAddRandom",
+            "RandomVector",
+            "Vector2RandomValue",
+            "RandomlyFlip",
+            "SetBoolValueAtRandomTime",
+            "TranslateRandom",
+        };
+
+        /// <summary>
+        /// Dynamically patches OnEnter/OnUpdate on gameplay PlayMaker random actions so boss/enemy AI
+        /// draws from _gameplayRng instead of the shared global UnityEngine.Random stream.
+        /// </summary>
+        internal static void InstallGameplayRngIsolation(Harmony harmony)
+        {
+            var asm = typeof(GameManager).Assembly;
+            var prefix = new HarmonyMethod(typeof(Patches), nameof(GameplayRngPrefix));
+            var postfix = new HarmonyMethod(typeof(Patches), nameof(GameplayRngPostfix));
+            int patchedMethods = 0;
+            int patchedTypes = 0;
+
+            foreach (var t in asm.GetTypes())
+            {
+                if (t.Namespace != "HutongGames.PlayMaker.Actions" || t.IsAbstract) continue;
+                var name = t.Name;
+                if (name.IndexOf("Audio", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Sound", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Voice", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Material", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Color", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    name.IndexOf("Animation", StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+
+                bool match = false;
+                for (int i = 0; i < GameplayActionPrefixes.Length; i++)
+                {
+                    if (name.StartsWith(GameplayActionPrefixes[i], StringComparison.Ordinal))
+                    {
+                        match = true;
+                        break;
+                    }
+                }
+                if (!match) continue;
+
+                bool typePatched = false;
+                foreach (var mName in new[] { "OnEnter", "OnUpdate" })
+                {
+                    var m = t.GetMethod(mName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+                    if (m == null || !m.HasMethodBody()) continue;
+                    try
+                    {
+                        harmony.Patch(m, prefix: prefix, postfix: postfix);
+                        patchedMethods++;
+                        typePatched = true;
+                    }
+                    catch (Exception e)
+                    {
+                        Plugin.Log.LogWarning($"GameplayRng patch skipped {name}.{mName}: {e.Message}");
+                    }
+                }
+                if (typePatched) patchedTypes++;
+            }
+
+            Plugin.Log.LogInfo($"Gameplay RNG isolation patched {patchedMethods} methods across {patchedTypes} PlayMaker actions");
+        }
+
+        private static void GameplayRngPrefix(out UnityEngine.Random.State __state)
+        {
+            __state = UnityEngine.Random.state;
+            if (!TasRunner.OverridingInput || !_gameplayRngReady) return;
+            if (_gameplayRngDepth++ == 0)
+                UnityEngine.Random.state = _gameplayRng;
+        }
+
+        private static void GameplayRngPostfix(UnityEngine.Random.State __state)
+        {
+            if (!TasRunner.OverridingInput || !_gameplayRngReady) return;
+            if (--_gameplayRngDepth == 0)
+            {
+                _gameplayRng = UnityEngine.Random.state;
+                UnityEngine.Random.state = __state;
+            }
+        }
 
         internal static float ReadInControlTime() => InControlCurrentTime();
 
@@ -89,6 +213,49 @@ namespace SilksongTAS
                 if (TasRunner.OverridingInput)
                     UnityEngine.Random.state = __state;
             }
+        }
+
+        internal static bool TraceRng;
+        internal static System.IO.StreamWriter RngTraceWriter;
+
+        private static void RecordRngCall(string api)
+        {
+            if (!TraceRng || !TasRunner.OverridingInput || RngTraceWriter == null) return;
+            var st = new System.Diagnostics.StackTrace(3, false);
+            string caller = "";
+            for (int i = 0; i < st.FrameCount && i < 6; i++)
+            {
+                var m = st.GetFrame(i)?.GetMethod();
+                if (m == null) continue;
+                var tn = m.DeclaringType?.Name ?? "";
+                if (tn == "Random" || tn.Contains("TraceRng")) continue;
+                caller = $"{tn}.{m.Name}";
+                if (i + 1 < st.FrameCount)
+                {
+                    var m2 = st.GetFrame(i + 1)?.GetMethod();
+                    if (m2 != null) caller += $" <- {m2.DeclaringType?.Name}.{m2.Name}";
+                }
+                break;
+            }
+            RngTraceWriter.WriteLine($"{TasRunner.PostWaitFrame},{TasRunner.Frame},{api},{caller}");
+        }
+
+        [HarmonyPatch(typeof(UnityEngine.Random), "Range", new[] { typeof(float), typeof(float) })]
+        private static class TraceRngRangeFloat
+        {
+            private static void Prefix() => RecordRngCall("RangeF");
+        }
+
+        [HarmonyPatch(typeof(UnityEngine.Random), "Range", new[] { typeof(int), typeof(int) })]
+        private static class TraceRngRangeInt
+        {
+            private static void Prefix() => RecordRngCall("RangeI");
+        }
+
+        [HarmonyPatch(typeof(UnityEngine.Random), "get_value")]
+        private static class TraceRngValue
+        {
+            private static void Prefix() => RecordRngCall("Value");
         }
     }
 }
