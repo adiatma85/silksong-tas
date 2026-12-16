@@ -11,8 +11,12 @@
     <Version>0.1.0</Version>
 
     <!-- Override on the command line: dotnet build -p:GameDir="/path/to/Hollow Knight Silksong" -->
-    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong</GameDir>
-    <ManagedDir>$(GameDir)/Hollow Knight Silksong.app/Contents/Resources/Data/Managed</ManagedDir>
+    <GameDir Condition="'$(GameDir)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/Hollow Knight Silksong</GameDir>
+
+    <ManagedDir Condition="'$(ManagedDir)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">$(GameDir)/Hollow Knight Silksong.app/Contents/Resources/Data/Managed</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)' == ''">$(GameDir)/Hollow Knight Silksong_Data/Managed</ManagedDir>
     <BepInExDir>$(GameDir)/BepInEx</BepInExDir>
   </PropertyGroup>
 

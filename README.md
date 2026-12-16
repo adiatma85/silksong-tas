@@ -1,6 +1,6 @@
 # SilksongTAS
 
-A Silksong-specific TAS tool for macOS, built as a BepInEx 5 plugin that runs inside the game.
+A Silksong-specific TAS tool for macOS and Windows 11, built as a BepInEx 5 plugin that runs inside the game.
 v0.1 is a **determinism probe**: script playback, frame advance, and per-frame state logging, so we
 can measure whether replaying the same inputs gives the same result.
 
@@ -12,8 +12,13 @@ dotnet build src/SilksongTAS.csproj -c Release -p:Deploy=true   # build + copy i
 dotnet run --project tests/ScriptTests                           # script parser tests (no game needed)
 ```
 
-References resolve against the Steam install at
-`~/Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong`. Override with `-p:GameDir=...`.
+References resolve automatically against the default Steam install:
+- **macOS:** `~/Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong`
+- **Windows:** `C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong`
+
+Override with `-p:GameDir="..."` (and `-p:ManagedDir="..."` if needed). Because the compiled
+`SilksongTAS.dll` targets `net472`, a DLL built on macOS can also be dropped directly into
+`BepInEx\plugins\SilksongTAS\` on Windows 11 without rebuilding.
 
 ## Script format
 
@@ -43,14 +48,14 @@ Keys: `L R U D J`(ump) `A`(ttack) `X`(dash) `C`(ast) `Q`(uick cast) `S`(uper das
 | `[` | frame advance (hold to repeat) |
 | `=` | fast-forward to the next `***` |
 
-Hotkeys only fire while the game window is focused. You can rebind them (as macOS virtual key codes) in
-`BepInEx/config/dev.local.silksongtas.cfg`.
+Hotkeys only fire while the game window is focused. You can rebind them (as macOS `kVK_*` or Windows `VK_*`
+virtual key codes) in `BepInEx/config/dev.local.silksongtas.cfg`.
 
 You can also control it over loopback UDP, which works without focus and from SSH:
 
 ```sh
-tools/tasctl.py start | stop | pause | play | toggle | ff | status
-tools/tasctl.py step 10
+python3 tools/tasctl.py start | stop | pause | play | toggle | ff | menu | status
+python3 tools/tasctl.py step 10
 ```
 
 ## How it works
@@ -63,7 +68,7 @@ tools/tasctl.py step 10
 | Background | `InputManager.SuspendInBackground = false`, so InControl keeps ticking when the window is unfocused |
 | RNG | `seed N` → `UnityEngine.Random.InitState`. The game derives `GameManager.SceneSeededRandom` from it. Per-scene seed trackers are cleared on start |
 | Scene loads | dev flag `CheatManager.DisableAsyncSceneLoad = true`. Use `wait-playing` to absorb variable load time |
-| Pause / frame advance | a PlayerLoop system at the start of `EarlyUpdate` blocks the main thread, so the whole frame freezes. Hotkeys are read with `CGEventSourceKeyState`, which works while blocked |
+| Pause / frame advance | a PlayerLoop system at the start of `EarlyUpdate` blocks the main thread, so the whole frame freezes. Hotkeys are read with `CGEventSourceKeyState` (macOS) or `GetAsyncKeyState` (Windows), which keep working while blocked |
 | Logging | one CSV row per frame (`BepInEx/SilksongTAS/logs/run-*.csv`): scene, state, keys, position, velocity, RNG-state hash |
 
 Everything is restored on stop.

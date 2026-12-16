@@ -4,6 +4,7 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SilksongTAS
 {
@@ -40,17 +41,25 @@ namespace SilksongTAS
             ControlPort = Config.Bind("Control", "UdpPort", 47774,
                 "Loopback UDP port for tools/tasctl.py. 0 disables the control socket.");
 
-            // macOS virtual key codes (Carbon kVK_*). Polled via CGEventSourceKeyState so they work while paused.
-            KeyStart = Config.Bind("Hotkeys", "StartOrRestart", 0x2A, "Default 0x2A = backslash");
-            KeyStop = Config.Bind("Hotkeys", "Stop", 0x27, "Default 0x27 = quote (')");
-            KeyPauseToggle = Config.Bind("Hotkeys", "PauseToggle", 0x1E, "Default 0x1E = ]");
-            KeyFrameAdvance = Config.Bind("Hotkeys", "FrameAdvance", 0x21, "Default 0x21 = [ (hold to repeat)");
-            KeyFastForward = Config.Bind("Hotkeys", "FastForwardToggle", 0x18, "Default 0x18 = '=' (runs to next *** breakpoint)");
+            // Native virtual key codes (macOS Carbon kVK_* / Windows VK_*). Polled via native APIs so they work while paused.
+            bool isWindows = Application.platform == RuntimePlatform.WindowsPlayer ||
+                             Application.platform == RuntimePlatform.WindowsEditor;
+            KeyStart = Config.Bind("Hotkeys", "StartOrRestart", isWindows ? 0xDC : 0x2A,
+                "Default backslash (macOS 0x2A / Windows 0xDC)");
+            KeyStop = Config.Bind("Hotkeys", "Stop", isWindows ? 0xDE : 0x27,
+                "Default quote ' (macOS 0x27 / Windows 0xDE)");
+            KeyPauseToggle = Config.Bind("Hotkeys", "PauseToggle", isWindows ? 0xDD : 0x1E,
+                "Default ] (macOS 0x1E / Windows 0xDD)");
+            KeyFrameAdvance = Config.Bind("Hotkeys", "FrameAdvance", isWindows ? 0xDB : 0x21,
+                "Default [ (macOS 0x21 / Windows 0xDB, hold to repeat)");
+            KeyFastForward = Config.Bind("Hotkeys", "FastForwardToggle", isWindows ? 0xBB : 0x18,
+                "Default = (macOS 0x18 / Windows 0xBB, runs to next *** breakpoint)");
 
             WriteExampleScriptIfMissing();
 
             new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
             PlayerLoopHook.Install(TasRunner.OnFrameStart, TasRunner.OnFrameEnd);
+            SceneManager.sceneLoaded += TasRunner.OnSceneLoaded;
             Controls.Init(ControlPort.Value);
 
             Log.LogInfo($"{Name} {Version} loaded. fixedDeltaTime={Time.fixedDeltaTime:R} script={ScriptPath.Value}");
@@ -58,6 +67,7 @@ namespace SilksongTAS
 
         private void OnDestroy()
         {
+            SceneManager.sceneLoaded -= TasRunner.OnSceneLoaded;
             Controls.Shutdown();
         }
 

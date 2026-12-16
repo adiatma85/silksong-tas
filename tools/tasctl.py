@@ -2,7 +2,7 @@
 """Send a command to the SilksongTAS plugin over loopback UDP and print its status reply.
 
   tasctl.py start [path/to/script.tas]
-  tasctl.py stop | pause | play | toggle | ff | status
+  tasctl.py stop | pause | play | toggle | ff | menu | status
   tasctl.py step [n]
 """
 import socket
