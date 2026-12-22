@@ -102,3 +102,11 @@ Everything is restored on stop.
   starts *during* the load may still differ.
 - While paused the main thread is blocked, so macOS may show a beach-ball cursor. That's harmless.
 - Savestates aren't implemented yet. Next step after determinism holds: scene-level save/reload checkpoints.
+
+## License and disclaimer
+
+The code in this repository is released under the [MIT License](LICENSE). The license does not cover
+Hollow Knight: Silksong itself or any other third-party software.
+
+This is an unofficial fan project, not affiliated with or endorsed by Team Cherry. It requires a legally
+owned copy of the game. Do not submit TAS runs as real-time human speedruns.
