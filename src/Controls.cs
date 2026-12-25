@@ -10,7 +10,11 @@ using UnityEngine;
 
 namespace SilksongTAS
 {
-    internal enum ControlAction { StartOrRestart, Stop, PauseToggle, Pause, Play, Step, FastForward, Status, ReturnToMenu }
+    internal enum ControlAction
+    {
+        StartOrRestart, Stop, PauseToggle, Pause, Play, Step, FastForward, Status, ReturnToMenu,
+        NewGame, SaveCheckpoint, LoadCheckpoint, ListCheckpoints, SkipCutscene
+    }
 
     internal struct ControlCommand
     {
@@ -185,6 +189,32 @@ namespace SilksongTAS
                 case "ff": cmd.Action = ControlAction.FastForward; return true;
                 case "status": cmd.Action = ControlAction.Status; return true;
                 case "menu": cmd.Action = ControlAction.ReturnToMenu; return true;
+                case "newgame":
+                case "new-game":
+                    if (string.IsNullOrEmpty(arg)) return false;
+                    cmd.Action = ControlAction.NewGame;
+                    cmd.Arg = arg;
+                    return true;
+                case "save-cp":
+                case "save-checkpoint":
+                    if (string.IsNullOrEmpty(arg)) return false;
+                    cmd.Action = ControlAction.SaveCheckpoint;
+                    cmd.Arg = arg;
+                    return true;
+                case "load-cp":
+                case "load-checkpoint":
+                    if (string.IsNullOrEmpty(arg)) return false;
+                    cmd.Action = ControlAction.LoadCheckpoint;
+                    cmd.Arg = arg;
+                    return true;
+                case "list-cp":
+                case "checkpoints":
+                    cmd.Action = ControlAction.ListCheckpoints;
+                    return true;
+                case "skip":
+                case "skip-cutscene":
+                    cmd.Action = ControlAction.SkipCutscene;
+                    return true;
                 case "step":
                     cmd.Action = ControlAction.Step;
                     cmd.Count = 1;

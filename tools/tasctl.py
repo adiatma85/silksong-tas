@@ -4,6 +4,11 @@
   tasctl.py start [path/to/script.tas]
   tasctl.py stop | pause | play | toggle | ff | menu | status
   tasctl.py step [n]
+  tasctl.py newgame <slot> [steel]
+  tasctl.py save-cp <name>
+  tasctl.py load-cp <name>
+  tasctl.py list-cp
+  tasctl.py skip
 """
 import socket
 import sys

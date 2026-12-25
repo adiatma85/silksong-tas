@@ -32,11 +32,15 @@ namespace SilksongTAS
 
     public enum TasLineKind
     {
-        Input,       // hold Keys for Frames frames
-        Seed,        // UnityEngine.Random.InitState(IntArg)
-        LoadSlot,    // GameManager.LoadGameFromUI(IntArg) — must be on the title screen
-        WaitPlaying, // feed no input until the hero is controllable
-        Breakpoint,  // "***": pause playback here (fast-forward stops here too)
+        Input,          // hold Keys for Frames frames
+        Seed,           // UnityEngine.Random.InitState(IntArg)
+        LoadSlot,       // GameManager.LoadGameFromUI(IntArg) — must be on the title screen
+        NewGame,        // StartNewGame in slot IntArg (BoolArg = Steel Soul / permadeath) — title screen
+        SaveCheckpoint, // snapshot SaveGameData + metadata to checkpoints/<StringArg>
+        LoadCheckpoint, // restore checkpoints/<StringArg> cleanly (works from menu or in-game)
+        SkipCutscene,   // GameManager.SkipCutscene()
+        WaitPlaying,    // feed no input until the hero is controllable
+        Breakpoint,     // "***": pause playback here (fast-forward stops here too)
     }
 
     public sealed class TasLine
@@ -45,11 +49,18 @@ namespace SilksongTAS
         public int Frames;
         public TasKeys Keys;
         public int IntArg;
+        public bool BoolArg;
+        public string StringArg;
         public int SourceLine;
 
-        public override string ToString() => Kind == TasLineKind.Input
-            ? $"{Frames},{TasScript.FormatKeys(Keys)}"
-            : $"{Kind} {IntArg}";
+        public override string ToString() => Kind switch
+        {
+            TasLineKind.Input => $"{Frames},{TasScript.FormatKeys(Keys)}",
+            TasLineKind.NewGame => BoolArg ? $"NewGame {IntArg} steel" : $"NewGame {IntArg}",
+            TasLineKind.SaveCheckpoint => $"SaveCheckpoint {StringArg}",
+            TasLineKind.LoadCheckpoint => $"LoadCheckpoint {StringArg}",
+            _ => $"{Kind} {IntArg}",
+        };
     }
 
     /// <summary>
@@ -114,7 +125,15 @@ namespace SilksongTAS
                 case "seed":
                     return new TasLine { Kind = TasLineKind.Seed, IntArg = ParseInt(Arg(words, n), n), SourceLine = n };
                 case "load-slot":
-                    return new TasLine { Kind = TasLineKind.LoadSlot, IntArg = ParseInt(Arg(words, n), n), SourceLine = n };
+                    return new TasLine { Kind = TasLineKind.LoadSlot, IntArg = ParseSlot(Arg(words, n), n), SourceLine = n };
+                case "new-game":
+                    return ParseNewGame(words, n);
+                case "save-checkpoint":
+                    return new TasLine { Kind = TasLineKind.SaveCheckpoint, StringArg = ParseCheckpointName(Arg(words, n), n), SourceLine = n };
+                case "load-checkpoint":
+                    return new TasLine { Kind = TasLineKind.LoadCheckpoint, StringArg = ParseCheckpointName(Arg(words, n), n), SourceLine = n };
+                case "skip-cutscene":
+                    return new TasLine { Kind = TasLineKind.SkipCutscene, SourceLine = n };
                 case "wait-playing":
                     return new TasLine { Kind = TasLineKind.WaitPlaying, SourceLine = n };
             }
@@ -131,6 +150,43 @@ namespace SilksongTAS
                 result.Keys |= key;
             }
             return result;
+        }
+
+        private static TasLine ParseNewGame(string[] words, int n)
+        {
+            int slot = ParseSlot(Arg(words, n), n);
+            bool steel = false;
+            if (words.Length >= 3)
+            {
+                var mode = words[2].ToLowerInvariant();
+                if (mode == "steel" || mode == "steel-soul" || mode == "steelsoul" || mode == "permadeath")
+                    steel = true;
+                else if (mode != "normal" && mode != "classic")
+                    throw new FormatException($"line {n}: unknown new-game mode '{words[2]}' (expected 'steel' or 'normal')");
+            }
+            return new TasLine { Kind = TasLineKind.NewGame, IntArg = slot, BoolArg = steel, SourceLine = n };
+        }
+
+        private static int ParseSlot(string s, int n)
+        {
+            int slot = ParseInt(s, n);
+            if (slot < 1 || slot > 4)
+                throw new FormatException($"line {n}: save slot must be 1..4, got {slot}");
+            return slot;
+        }
+
+        private static string ParseCheckpointName(string s, int n)
+        {
+            if (string.IsNullOrWhiteSpace(s))
+                throw new FormatException($"line {n}: checkpoint name cannot be empty");
+            foreach (char c in s)
+            {
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') || c == '_' || c == '-';
+                if (!ok)
+                    throw new FormatException($"line {n}: invalid checkpoint name '{s}' (use letters, digits, '_' or '-')");
+            }
+            return s;
         }
 
         private static string Arg(string[] words, int n)

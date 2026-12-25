@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using GlobalEnums;
+using HarmonyLib;
 using InControl;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -38,6 +39,17 @@ namespace SilksongTAS
         private static int _stepBudget;
         private static bool _fastForward;
 
+        private enum CheckpointPhase { WaitForMenu, WaitForLoaded, WaitForSceneWarp }
+
+        private sealed class PendingCheckpoint
+        {
+            public CheckpointMeta Meta;
+            public SaveGameData SaveData;
+            public CheckpointPhase Phase;
+        }
+
+        private static PendingCheckpoint _pendingCheckpoint;
+
         // Saved state, restored on Stop.
         private static float _origCapture;
         private static int _origVSync, _origTargetFps;
@@ -56,6 +68,7 @@ namespace SilksongTAS
             while (true)
             {
                 Controls.Poll(Handle);
+                TickPendingCheckpoint();
 
                 if (State == TasState.Idle) { CurrentKeys = TasKeys.None; return; }
                 if (_armStage == 2) return; // OnFrameEnd will set a 1-frame alignment captureDeltaTime
@@ -155,6 +168,20 @@ namespace SilksongTAS
                     case TasLineKind.LoadSlot:
                         LoadSlot(line.IntArg);
                         break;
+                    case TasLineKind.NewGame:
+                        NewGame(line.IntArg, line.BoolArg);
+                        break;
+                    case TasLineKind.SaveCheckpoint:
+                        if (!Checkpoints.Save(line.StringArg, _lastSeed, out var saveErr))
+                            LastError = saveErr;
+                        break;
+                    case TasLineKind.LoadCheckpoint:
+                        if (!BeginLoadCheckpoint(line.StringArg, out var loadErr))
+                            LastError = loadErr;
+                        break;
+                    case TasLineKind.SkipCutscene:
+                        SkipCutscene();
+                        break;
                     case TasLineKind.WaitPlaying:
                         _waiting = true;
                         break;
@@ -191,14 +218,171 @@ namespace SilksongTAS
             var gm = GameManager._instance;
             if (gm == null || !gm.IsMenuScene())
             {
-                Plugin.Log.LogError($"load-slot {slot}: not on the title screen (scene={gm?.sceneName}); ignored");
+                LastError = $"load-slot {slot}: not on the title screen (scene={gm?.sceneName})";
+                Plugin.Log.LogError(LastError);
                 return;
             }
             Plugin.Log.LogInfo($"load-slot {slot}");
             gm.LoadGameFromUI(slot);
         }
 
-        internal static bool HeroControllable()
+        private static void SkipCutscene()
+        {
+            var gm = GameManager._instance;
+            if (gm == null) return;
+            Plugin.Log.LogInfo($"skip-cutscene (scene={gm.sceneName})");
+            var opening = UnityEngine.Object.FindAnyObjectByType<OpeningSequence>();
+            if (opening != null)
+            {
+                opening.StartCoroutine(opening.Skip());
+                return;
+            }
+            var helper = UnityEngine.Object.FindAnyObjectByType<CutsceneHelper>();
+            if (helper != null)
+            {
+                helper.StartCoroutine(helper.Skip());
+                return;
+            }
+            gm.SkipCutscene();
+        }
+
+        private static bool NewGame(int slot, bool steelSoul)
+        {
+            var gm = GameManager._instance;
+            if (gm == null || !gm.IsMenuScene())
+            {
+                LastError = $"new-game {slot}: not on the title screen (scene={gm?.sceneName})";
+                Plugin.Log.LogError(LastError);
+                return false;
+            }
+            if (slot < 1 || slot > 4)
+            {
+                LastError = $"new-game: slot must be 1..4, got {slot}";
+                Plugin.Log.LogError(LastError);
+                return false;
+            }
+
+            LastError = null;
+            gm.profileID = slot;
+            Patches.ClearSceneSeedTrackers();
+            if (_lastSeed.HasValue) UnityEngine.Random.InitState(_lastSeed.Value);
+
+            Plugin.Log.LogInfo($"new-game slot={slot} steelSoul={steelSoul}");
+            var ui = UIManager.instance;
+            if (ui != null)
+            {
+                Traverse.Create(ui).Field("saveSlot").SetValue(slot);
+                ui.StartNewGame(steelSoul, false);
+            }
+            else
+            {
+                gm.StartNewGame(steelSoul, false);
+            }
+            return true;
+        }
+
+        private static bool BeginLoadCheckpoint(string name, out string error)
+        {
+            if (!Checkpoints.Load(name, out var meta, out var saveData, out error))
+                return false;
+
+            var gm = GameManager._instance;
+            if (gm == null)
+            {
+                error = "load-checkpoint: GameManager not ready";
+                return false;
+            }
+
+            LastError = null;
+            if (meta.hasSeed)
+            {
+                _lastSeed = meta.seed;
+                UnityEngine.Random.InitState(meta.seed);
+            }
+
+            var pending = new PendingCheckpoint { Meta = meta, SaveData = saveData };
+            if (gm.IsMenuScene())
+            {
+                StartCheckpointFromMenu(gm, pending);
+            }
+            else
+            {
+                pending.Phase = CheckpointPhase.WaitForMenu;
+                _pendingCheckpoint = pending;
+                Plugin.Log.LogInfo($"load-checkpoint '{name}': returning to menu before loading slot {meta.slot}");
+                gm.ReturnToMainMenuNoSave();
+            }
+            return true;
+        }
+
+        private static void StartCheckpointFromMenu(GameManager gm, PendingCheckpoint pending)
+        {
+            int slot = pending.Meta.slot >= 1 && pending.Meta.slot <= 4 ? pending.Meta.slot : 4;
+            Patches.ClearSceneSeedTrackers();
+            if (pending.Meta.hasSeed) UnityEngine.Random.InitState(pending.Meta.seed);
+
+            bool needsWarp = !string.IsNullOrEmpty(pending.Meta.scene) &&
+                             !string.Equals(pending.Meta.scene, pending.SaveData.playerData?.respawnScene, StringComparison.Ordinal);
+
+            Plugin.Log.LogInfo(
+                $"load-checkpoint '{pending.Meta.name}': LoadGameFromUI(slot={slot}) " +
+                $"respawn={pending.SaveData.playerData?.respawnScene} target={pending.Meta.scene} needsWarp={needsWarp}");
+
+            gm.LoadGameFromUI(slot, pending.SaveData);
+
+            if (needsWarp)
+            {
+                pending.Phase = CheckpointPhase.WaitForLoaded;
+                _pendingCheckpoint = pending;
+            }
+            else
+            {
+                _pendingCheckpoint = null;
+            }
+        }
+
+        private static void TickPendingCheckpoint()
+        {
+            if (_pendingCheckpoint == null) return;
+            var gm = GameManager._instance;
+            if (gm == null) return;
+
+            switch (_pendingCheckpoint.Phase)
+            {
+                case CheckpointPhase.WaitForMenu:
+                    if (gm.IsMenuScene() && !gm.IsInSceneTransition)
+                        StartCheckpointFromMenu(gm, _pendingCheckpoint);
+                    break;
+
+                case CheckpointPhase.WaitForLoaded:
+                    if (HeroControllableCore())
+                    {
+                        var meta = _pendingCheckpoint.Meta;
+                        if (string.Equals(gm.sceneName, meta.scene, StringComparison.Ordinal))
+                        {
+                            _pendingCheckpoint = null;
+                            break;
+                        }
+                        Plugin.Log.LogInfo($"load-checkpoint '{meta.name}': warping to scene={meta.scene} gate={meta.entryGateName}");
+                        _pendingCheckpoint.Phase = CheckpointPhase.WaitForSceneWarp;
+                        gm.ChangeToScene(meta.scene, meta.entryGateName ?? "", 0f);
+                    }
+                    break;
+
+                case CheckpointPhase.WaitForSceneWarp:
+                    if (string.Equals(gm.sceneName, _pendingCheckpoint.Meta.scene, StringComparison.Ordinal) &&
+                        HeroControllableCore())
+                    {
+                        Plugin.Log.LogInfo($"load-checkpoint '{_pendingCheckpoint.Meta.name}': ready in {gm.sceneName}");
+                        _pendingCheckpoint = null;
+                    }
+                    break;
+            }
+        }
+
+        internal static bool HeroControllable() => _pendingCheckpoint == null && HeroControllableCore();
+
+        private static bool HeroControllableCore()
         {
             var gm = GameManager._instance;
             if (gm == null || gm.GameState != GameState.PLAYING || gm.IsInSceneTransition) return false;
@@ -233,17 +417,70 @@ namespace SilksongTAS
                 case ControlAction.Status: break;
                 case ControlAction.ReturnToMenu:
                     if (State != TasState.Idle) Stop();
+                    _pendingCheckpoint = null;
                     var gm = GameManager._instance;
                     if (gm != null && !gm.IsMenuScene()) gm.ReturnToMainMenuNoSave();
+                    break;
+                case ControlAction.NewGame:
+                    HandleNewGameCommand(cmd);
+                    return;
+                case ControlAction.SaveCheckpoint:
+                    if (!Checkpoints.Save(cmd.Arg, _lastSeed, out var saveErr))
+                    {
+                        LastError = saveErr;
+                        Controls.Reply(cmd, $"error: {saveErr}");
+                        return;
+                    }
+                    LastError = null;
+                    break;
+                case ControlAction.LoadCheckpoint:
+                    if (!BeginLoadCheckpoint(cmd.Arg, out var loadErr))
+                    {
+                        LastError = loadErr;
+                        Controls.Reply(cmd, $"error: {loadErr}");
+                        return;
+                    }
+                    break;
+                case ControlAction.ListCheckpoints:
+                    Controls.Reply(cmd, "checkpoints=" + string.Join(",", Checkpoints.List()));
+                    return;
+                case ControlAction.SkipCutscene:
+                    SkipCutscene();
                     break;
             }
             Controls.Reply(cmd, StatusLine());
         }
 
-        public static string StatusLine() =>
-            $"state={State} frame={Frame} line={CurrentSourceLine} keys={TasScript.FormatKeys(CurrentKeys)} " +
-            $"ff={_fastForward} waiting={_waiting} dt={Dt:R} scene={GameManager._instance?.sceneName ?? ""}" +
-            (LastError != null ? $" error={LastError}" : "");
+        private static void HandleNewGameCommand(ControlCommand cmd)
+        {
+            var parts = (cmd.Arg ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 1 || !int.TryParse(parts[0], out int slot) || slot < 1 || slot > 4)
+            {
+                Controls.Reply(cmd, "error: usage: newgame <1..4> [steel]");
+                return;
+            }
+            bool steel = parts.Length >= 2 &&
+                (parts[1].Equals("steel", StringComparison.OrdinalIgnoreCase) ||
+                 parts[1].Equals("steel-soul", StringComparison.OrdinalIgnoreCase) ||
+                 parts[1].Equals("permadeath", StringComparison.OrdinalIgnoreCase));
+            if (!NewGame(slot, steel))
+            {
+                Controls.Reply(cmd, $"error: {LastError}");
+                return;
+            }
+            Controls.Reply(cmd, StatusLine());
+        }
+
+        public static string StatusLine()
+        {
+            var gm = GameManager._instance;
+            var pd = gm?.playerData;
+            return $"state={State} frame={Frame} line={CurrentSourceLine} keys={TasScript.FormatKeys(CurrentKeys)} " +
+                   $"ff={_fastForward} waiting={_waiting} dt={Dt:R} scene={gm?.sceneName ?? ""} " +
+                   $"slot={gm?.profileID ?? 0} steel={(pd != null ? pd.permadeathMode.ToString() : "")}" +
+                   (_pendingCheckpoint != null ? $" cp={_pendingCheckpoint.Meta.name}:{_pendingCheckpoint.Phase}" : "") +
+                   (LastError != null ? $" error={LastError}" : "");
+        }
 
         public static void Start(string pathOverride = null)
         {
