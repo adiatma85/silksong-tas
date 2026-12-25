@@ -63,6 +63,9 @@ python3 tools/tasctl.py step 10
 python3 tools/tasctl.py newgame 4 steel
 python3 tools/tasctl.py save-cp tut01_start | load-cp tut01_start | list-cp
 python3 tools/tasctl.py skip
+python3 tools/tasctl.py state | geo
+python3 tools/tasctl.py record-start human.tas | record-stop
+python3 tools/solver_poc.py --out poc_solver.tas --checkpoint tut01_awake --rooms 2 --kills 1
 ```
 
 ## How it works
