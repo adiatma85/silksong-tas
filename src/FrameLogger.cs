@@ -24,7 +24,7 @@ namespace SilksongTAS
             _w = new StreamWriter(CurrentPath, false, new UTF8Encoding(false));
             _w.WriteLine($"# script={script.Path}");
             _w.WriteLine($"# dt={F(dt)} fixedDeltaTime={F(Time.fixedDeltaTime)} unity={Application.unityVersion}");
-            _w.WriteLine("frame,scene,game_state,transition,accepting,keys,x,y,vx,vy,rng");
+            _w.WriteLine("frame,waiting,scene,game_state,transition,accepting,keys,x,y,vx,vy,rng");
             Plugin.Log.LogInfo($"Frame log: {CurrentPath}");
         }
 
@@ -36,7 +36,7 @@ namespace SilksongTAS
             _w = null;
         }
 
-        public static void LogFrame(int frame, TasKeys keys)
+        public static void LogFrame(int frame, TasKeys keys, bool waiting)
         {
             if (_w == null) return;
             var gm = GameManager._instance;
@@ -44,6 +44,7 @@ namespace SilksongTAS
 
             _sb.Clear();
             _sb.Append(frame).Append(',')
+               .Append(waiting ? 1 : 0).Append(',')
                .Append(gm != null ? gm.sceneName : "").Append(',')
                .Append(gm != null ? gm.GameState.ToString() : "").Append(',')
                .Append(gm != null && gm.IsInSceneTransition ? 1 : 0).Append(',')
@@ -52,8 +53,8 @@ namespace SilksongTAS
 
             if (hero != null)
             {
-                var p = hero.transform.position;
                 var body = hero.Body;
+                var p = body != null ? (Vector3)body.position : hero.transform.position;
                 var v = body != null ? body.linearVelocity : Vector2.zero;
                 _sb.Append(F(p.x)).Append(',').Append(F(p.y)).Append(',').Append(F(v.x)).Append(',').Append(F(v.y)).Append(',');
             }

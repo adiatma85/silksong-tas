@@ -71,5 +71,24 @@ namespace SilksongTAS
                 return false;
             }
         }
+
+        /// <summary>
+        /// CameraShakeManager is purely visual and driven by wall-clock timers; isolate its Random calls
+        /// so visual camera shake never shifts the global UnityEngine.Random gameplay sequence.
+        /// </summary>
+        [HarmonyPatch(typeof(CameraShakeProfile), "GetOffsetAndRotation")]
+        private static class IsolateCameraShakeRng
+        {
+            private static void Prefix(out UnityEngine.Random.State __state)
+            {
+                __state = UnityEngine.Random.state;
+            }
+
+            private static void Postfix(UnityEngine.Random.State __state)
+            {
+                if (TasRunner.OverridingInput)
+                    UnityEngine.Random.state = __state;
+            }
+        }
     }
 }
