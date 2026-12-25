@@ -198,28 +198,41 @@ def run_solver(
                 dy = enemy["y"] - hy
                 dir_to_enemy = "R" if dx >= 0 else "L"
                 dir_away = "L" if dx >= 0 else "R"
+                facing_enemy = (dx >= 0 and hero["facingRight"]) or (dx < 0 and not hero["facingRight"])
 
-                if abs(dx) <= 2.8 and abs(dy) <= 1.8:
-                    # In melee range: strike and briefly space away if overlapping
-                    if abs(dx) < 1.15 and abs(dy) < 1.1:
-                        keys.append(dir_away)
-                        if hero["onGround"] and jump_cooldown == 0:
-                            jump_hold = 6
-                    else:
+                if dy < -0.6 and abs(dx) < 2.4 and not hero["onGround"]:
+                    # Falling directly onto an enemy: steer safely to the side instead of landing on its hitbox
+                    keys.append(dir_away)
+                elif abs(dx) < 1.95 and abs(dy) <= 1.8:
+                    # Danger zone: backstep / hop away immediately to avoid contact damage
+                    keys.append(dir_away)
+                    if abs(dx) < 1.55 and abs(dy) < 1.5 and hero["onGround"] and jump_cooldown == 0:
+                        jump_hold = 6
+                    # Only strike if already facing the enemy and safely outside overlap
+                    if facing_enemy and abs(dx) >= 1.45 and attack_cooldown == 0:
+                        keys.append("A")
+                        attack_cooldown = 4
+                elif abs(dx) <= 3.15 and abs(dy) <= 1.7:
+                    # Sweet-spot needle range: turn if needed, strike without walking into the enemy, then space out
+                    if not facing_enemy:
                         keys.append(dir_to_enemy)
                     if attack_cooldown == 0:
                         keys.append("A")
-                        attack_cooldown = 3
-                elif dy > 1.2 and abs(dx) < 2.2:
+                        attack_cooldown = 5
+                    else:
+                        # Between swings, micro-backstep to maintain safe spacing
+                        keys.append(dir_away)
+                elif dy > 1.3 and abs(dx) < 2.2:
                     # Enemy directly above: jump + up-slash
-                    keys.append(dir_to_enemy)
+                    if not facing_enemy:
+                        keys.append(dir_to_enemy)
                     if hero["onGround"] and jump_cooldown == 0:
                         jump_hold = 8
                     if attack_cooldown == 0:
                         keys.extend(["U", "A"])
-                        attack_cooldown = 3
+                        attack_cooldown = 4
                 else:
-                    # Approach enemy
+                    # Approach enemy while staying outside contact range
                     keys.append(dir_to_enemy)
                     if (hero["touchingWall"] or dy > 1.0 or stuck_ticks >= 2) and hero["onGround"] and jump_cooldown == 0:
                         jump_hold = 10
@@ -284,8 +297,10 @@ def run_solver(
             if attack_cooldown > 0:
                 attack_cooldown -= 1
 
+            # Use tighter 2-frame steps during close combat for crisp hitless spacing
+            cur_step = 2 if (enemy is not None and abs(enemy["x"] - hx) < 4.5) else step_size
             key_spec = "+".join(dict.fromkeys(keys)) if keys else "NONE"
-            state = cli.send_json(f"drive-step {step_size} {key_spec}")
+            state = cli.send_json(f"drive-step {cur_step} {key_spec}")
 
             if step % 40 == 0:
                 h = state.get("hero") or {}
